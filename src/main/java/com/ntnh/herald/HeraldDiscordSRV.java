@@ -52,6 +52,7 @@ import com.mojang.authlib.GameProfile;
 import com.ntnh.herald.auth.AuthenticationReadiness;
 import com.ntnh.herald.auth.LoginDecision;
 import com.ntnh.herald.auth.PreAdmissionLoginHandler;
+import com.ntnh.herald.rolerewards.RoleRewardManager;
 import com.ntnh.herald.security.IpAuthAuditLogger;
 import com.ntnh.herald.security.IpAuthManager;
 import com.ntnh.herald.security.IpAuthStore;
@@ -79,6 +80,7 @@ public class HeraldDiscordSRV {
     private CraftServer craftServer;
     private final PreAdmissionLoginHandler preAdmissionLoginHandler = new PreAdmissionLoginHandler();
     private IpAuthManager ipAuthManager;
+    private RoleRewardManager roleRewardManager;
 
     public HeraldDiscordSRV() {
         instance = this;
@@ -129,6 +131,7 @@ public class HeraldDiscordSRV {
                     .bus()
                     .register(this);
                 initializeIpAuthentication(dataFolder);
+                initializeRoleRewards(dataFolder);
                 discordSRV.onEnable();
                 log.info("Herald DiscordSRV startup scheduled; waiting for Discord connection");
             } catch (Exception e) {
@@ -146,7 +149,9 @@ public class HeraldDiscordSRV {
         if (discordSRV != null) {
             event.registerServerCommand(new CommandDiscord());
         }
-        if (ipAuthManager != null) event.registerServerCommand(new CommandHerald(ipAuthManager));
+        if (ipAuthManager != null || roleRewardManager != null) {
+            event.registerServerCommand(new CommandHerald(ipAuthManager, roleRewardManager));
+        }
         processAlert(event);
     }
 
@@ -173,6 +178,16 @@ public class HeraldDiscordSRV {
         log.info(
             "Herald IP authentication " + (HeraldConfig.ipAuthenticationEnabled ? "enabled" : "disabled")
                 + "; DiscordSRV configuration remains authoritative for Discord behavior");
+    }
+
+    private void initializeRoleRewards(File dataFolder) {
+        try {
+            RoleRewardManager manager = new RoleRewardManager(dataFolder);
+            manager.register();
+            roleRewardManager = manager;
+        } catch (RuntimeException e) {
+            log.warn("Herald role rewards are unavailable", e);
+        }
     }
 
     private String getCurrentDiscordId(java.util.UUID uuid) {
@@ -358,6 +373,8 @@ public class HeraldDiscordSRV {
         if (discordSRV == null) return;
         // Channel placeholders may query ServerConfigurationManager, which Forge does not create until this event.
         discordSRV.restartChannelUpdaters();
+        // Every mod has registered its achievements, statistics, items and ore names by now.
+        if (roleRewardManager != null) roleRewardManager.load();
         processAlert(event);
     }
 
@@ -590,6 +607,7 @@ public class HeraldDiscordSRV {
 
     public void shutdown(FMLServerStoppingEvent event) {
         preAdmissionLoginHandler.close();
+        if (roleRewardManager != null) roleRewardManager.shutdown();
         processAlert(event);
         if (ipAuthManager != null) {
             try {

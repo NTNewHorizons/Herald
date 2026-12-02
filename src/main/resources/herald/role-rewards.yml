@@ -1,0 +1,64 @@
+# Herald role rewards: give Discord roles to linked players for achievements, statistics and items.
+# Apply changes with /herald rolerewards reload.
+#
+# Players are checked when they log in, link their account, unlock an achievement, or pick up, craft or smelt a
+# tracked item, and every online player is re-checked every CheckIntervalSeconds. Discord is only contacted when a
+# player's results change.
+#
+# Requirements:
+#  - The bot's highest Discord role must be above every reward role.
+#  - A reward role must not also be in synchronization.yml GroupRoleSynchronizationGroupsAndRolesToSync; such rules
+#    are skipped with a warning because group sync would undo them.
+
+Enabled: false
+CheckIntervalSeconds: 60
+
+# Defaults for every rule. Each rule can override them.
+#  RemoveWhenUnmet: take the role away when the rule stops being met (for example after a stat reset).
+#                   false means a role, once given, stays.
+#  RemoveOnUnlink:  take the role away when the player unlinks their Discord account.
+RemoveWhenUnmet: false
+RemoveOnUnlink: true
+
+# Each rule has:
+#  Role:        Discord role ID (recommended, in quotes) or exact role name.
+#  Match:       all (default) or any: whether every condition has to be met, or just one.
+#  Tier:        optional ladder name. Within a tier a member keeps one role only: the last listed rule they meet.
+#               All rules in a tier use the RemoveWhenUnmet of the first rule in that tier.
+#  RemoveWhenUnmet, RemoveOnUnlink: optional overrides of the defaults above.
+#  Conditions:  a list; each entry is exactly one of:
+#    - Achievement: achievement.schrab       the achievement is unlocked
+#    - Stat: stat.mobKills                   the statistic is at least AtLeast
+#      AtLeast: 500
+#    - PlaytimeHours: 100                    total time played
+#    - AchievementCount: 20                  number of unlocked achievements, optionally on one page
+#      Page: Nuclear Tech                    (a Forge achievement page name; "Minecraft" means vanilla achievements)
+#    - Item: hbm:item.ingot_desh             had this item in their inventory at least once
+#      Meta: 0                               (optional; leave out to accept any metadata)
+#    - Ore: ingotSchrabidium                 had any item with this ore dictionary name at least once
+#
+# Stat and achievement IDs are the keys in <world>/stats/<player uuid>.json.
+# Item conditions only count items seen while role rewards are enabled, in the main inventory, armor slots or the
+# cursor. Ender chests, backpacks and AE2 networks are not checked. Once seen, an item counts forever.
+#
+# Example:
+#
+# Rules:
+#   - Role: "000000000000000000"
+#     Conditions:
+#       - Achievement: achievement.desh
+#   - Role: "000000000000000000"   # Regular
+#     Tier: playtime
+#     Conditions:
+#       - PlaytimeHours: 10
+#   - Role: "000000000000000000"   # Veteran
+#     Tier: playtime
+#     Conditions:
+#       - PlaytimeHours: 100
+#   - Role: "000000000000000000"
+#     RemoveOnUnlink: false
+#     Match: any
+#     Conditions:
+#       - Item: hbm:item.geiger_counter
+#       - Ore: ingotSchrabidium
+Rules:
