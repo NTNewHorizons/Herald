@@ -2,9 +2,11 @@ package com.ntnh.herald;
 
 import java.io.IOException;
 import java.text.DateFormat;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Date;
 import java.util.List;
+import java.util.Locale;
 import java.util.UUID;
 
 import net.minecraft.command.CommandBase;
@@ -13,15 +15,21 @@ import net.minecraft.server.MinecraftServer;
 import net.minecraft.util.ChatComponentText;
 
 import com.mojang.authlib.GameProfile;
+import com.ntnh.herald.rolerewards.RoleRewardManager;
 import com.ntnh.herald.security.IpAuthManager;
 import com.ntnh.herald.security.TrustedIp;
 
 public final class CommandHerald extends CommandBase {
 
-    private final IpAuthManager ipAuthManager;
+    private static final String IPAUTH_USAGE = "/herald ipauth <status|reset> <player|uuid>";
+    private static final String ROLE_REWARDS_USAGE = "/herald rolerewards <reload|check <player|uuid>|resync <player|uuid|all>>";
 
-    public CommandHerald(IpAuthManager ipAuthManager) {
+    private final IpAuthManager ipAuthManager;
+    private final RoleRewardManager roleRewardManager;
+
+    public CommandHerald(IpAuthManager ipAuthManager, RoleRewardManager roleRewardManager) {
         this.ipAuthManager = ipAuthManager;
+        this.roleRewardManager = roleRewardManager;
     }
 
     @Override
@@ -31,7 +39,10 @@ public final class CommandHerald extends CommandBase {
 
     @Override
     public String getCommandUsage(ICommandSender sender) {
-        return "/herald ipauth <status|reset> <player|uuid>";
+        List<String> usages = new ArrayList<>();
+        if (ipAuthManager != null) usages.add(IPAUTH_USAGE);
+        if (roleRewardManager != null) usages.add(ROLE_REWARDS_USAGE);
+        return String.join(" | ", usages);
     }
 
     @Override
@@ -41,7 +52,11 @@ public final class CommandHerald extends CommandBase {
 
     @Override
     public void processCommand(ICommandSender sender, String[] args) {
-        if (args.length != 3 || !"ipauth".equalsIgnoreCase(args[0])) {
+        if (args.length >= 1 && "rolerewards".equalsIgnoreCase(args[0]) && roleRewardManager != null) {
+            processRoleRewards(sender, args);
+            return;
+        }
+        if (ipAuthManager == null || args.length != 3 || !"ipauth".equalsIgnoreCase(args[0])) {
             reply(sender, "\u00a7cUsage: " + getCommandUsage(sender));
             return;
         }
@@ -59,6 +74,39 @@ public final class CommandHerald extends CommandBase {
         } else {
             reply(sender, "\u00a7cUsage: " + getCommandUsage(sender));
         }
+    }
+
+    private void processRoleRewards(ICommandSender sender, String[] args) {
+        String action = args.length >= 2 ? args[1].toLowerCase(Locale.ROOT) : "";
+        if ("reload".equals(action) && args.length == 2) {
+            List<String> warnings = roleRewardManager.load();
+            reply(
+                sender,
+                roleRewardManager.isEnabled() ? "§aRole rewards reloaded." : "§eRole rewards reloaded (disabled).");
+            for (String warning : warnings) reply(sender, "§e- " + warning);
+            return;
+        }
+        if ("resync".equals(action) && args.length == 3 && "all".equalsIgnoreCase(args[2])) {
+            roleRewardManager.resyncAll();
+            reply(sender, "§aQueued a role reward check for every linked account.");
+            return;
+        }
+        if (("check".equals(action) || "resync".equals(action)) && args.length == 3) {
+            GameProfile profile = resolveProfile(args[2]);
+            if (profile == null || profile.getId() == null) {
+                reply(sender, "§cUnknown player or UUID: " + args[2]);
+                return;
+            }
+            if ("check".equals(action)) {
+                reply(sender, "§bRole rewards for " + profile.getName() + ":");
+                for (String line : roleRewardManager.describe(profile.getId())) reply(sender, line);
+            } else {
+                roleRewardManager.resync(profile.getId());
+                reply(sender, "§aQueued a role reward check for " + profile.getName() + ".");
+            }
+            return;
+        }
+        reply(sender, "§cUsage: " + ROLE_REWARDS_USAGE);
     }
 
     private void showStatus(ICommandSender sender, GameProfile profile) {
@@ -113,9 +161,35 @@ public final class CommandHerald extends CommandBase {
 
     @Override
     public List<String> addTabCompletionOptions(ICommandSender sender, String[] args) {
-        if (args.length == 1) return getListOfStringsMatchingLastWord(args, "ipauth");
-        if (args.length == 2 && "ipauth".equalsIgnoreCase(args[0])) {
+        if (args.length == 1) {
+            List<String> roots = new ArrayList<>();
+            if (ipAuthManager != null) roots.add("ipauth");
+            if (roleRewardManager != null) roots.add("rolerewards");
+            return getListOfStringsMatchingLastWord(args, roots.toArray(new String[0]));
+        }
+        if (args.length == 2 && "ipauth".equalsIgnoreCase(args[0]) && ipAuthManager != null) {
             return getListOfStringsMatchingLastWord(args, "status", "reset");
+        }
+        if (args.length == 2 && "rolerewards".equalsIgnoreCase(args[0]) && roleRewardManager != null) {
+            return getListOfStringsMatchingLastWord(args, "reload", "check", "resync");
+        }
+        if (args.length == 3 && "rolerewards".equalsIgnoreCase(args[0])) {
+            if ("check".equalsIgnoreCase(args[1])) {
+                return getListOfStringsMatchingLastWord(
+                    args,
+                    MinecraftServer.getServer()
+                        .getAllUsernames());
+            }
+            if ("resync".equalsIgnoreCase(args[1])) {
+                List<String> options = new ArrayList<>();
+                options.add("all");
+                Collections.addAll(
+                    options,
+                    MinecraftServer.getServer()
+                        .getAllUsernames());
+                return getListOfStringsMatchingLastWord(args, options.toArray(new String[0]));
+            }
+            return Collections.emptyList();
         }
         return Collections.emptyList();
     }
