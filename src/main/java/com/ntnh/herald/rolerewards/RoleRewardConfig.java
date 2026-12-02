@@ -91,7 +91,8 @@ public final class RoleRewardConfig {
             if (problem == null) valid.add(rule);
             else newWarnings.add("Skipping " + rule.describe() + ": " + problem);
         }
-        return new RoleRewardConfig(enabled, checkIntervalSeconds, valid, newWarnings);
+        // Harmonize after dropping rules so a skipped rule cannot decide its tier's RemoveWhenUnmet.
+        return new RoleRewardConfig(enabled, checkIntervalSeconds, harmonizeTiers(valid, newWarnings), newWarnings);
     }
 
     public static RoleRewardConfig parse(String yaml) {
@@ -140,7 +141,7 @@ public final class RoleRewardConfig {
         }
         top.warnUnknownKeys("Enabled", "CheckIntervalSeconds", "RemoveWhenUnmet", "RemoveOnUnlink", "Rules");
 
-        return new RoleRewardConfig(enabled, interval, harmonizeTiers(rules, warnings), warnings);
+        return new RoleRewardConfig(enabled, interval, rules, warnings);
     }
 
     private static RoleRewardRule parseRule(int number, Section section, boolean defaultRemoveWhenUnmet,
@@ -230,7 +231,7 @@ public final class RoleRewardConfig {
             }
             case "PlaytimeHours": {
                 Double hours = section.getDouble("PlaytimeHours");
-                if (hours == null || hours < 0) {
+                if (hours == null || hours < 0 || hours.isNaN() || hours.isInfinite()) {
                     return invalid(warnings, label, "PlaytimeHours must be a non-negative number");
                 }
                 section.warnUnknownKeys("PlaytimeHours");

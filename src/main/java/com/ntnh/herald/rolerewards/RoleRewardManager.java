@@ -26,6 +26,8 @@ import net.dv8tion.jda.api.JDA;
 import net.dv8tion.jda.api.entities.Guild;
 import net.dv8tion.jda.api.entities.Member;
 import net.dv8tion.jda.api.entities.Role;
+import net.dv8tion.jda.api.exceptions.ErrorResponseException;
+import net.dv8tion.jda.api.requests.ErrorResponse;
 import net.minecraft.entity.player.EntityPlayerMP;
 import net.minecraft.item.ItemStack;
 import net.minecraft.server.MinecraftServer;
@@ -392,9 +394,14 @@ public final class RoleRewardManager {
                     log.info(
                         "Updating role rewards for " + member.getUser()
                             .getAsTag() + " (" + uuid + "): add " + names(add) + ", remove " + names(remove));
-                    modifyRoles(member, add, remove);
+                    modifyRoles(member, add, remove, () -> lastApplied.remove(uuid, results));
                 }, error -> {
-                    // Not a member of this guild. The next forced check (login, link, resync) retries.
+                    // Not a member of this guild: wait for the next forced check (login, link, resync).
+                    // Any other failure may be transient, so let the next periodic check retry.
+                    if (!(error instanceof ErrorResponseException)
+                        || ((ErrorResponseException) error).getErrorResponse() != ErrorResponse.UNKNOWN_MEMBER) {
+                        lastApplied.remove(uuid, results);
+                    }
                 });
         }
     }
@@ -425,7 +432,7 @@ public final class RoleRewardManager {
                     log.info(
                         "Removing role rewards from unlinked " + member.getUser()
                             .getAsTag() + ": " + names(roles));
-                    modifyRoles(member, Collections.emptySet(), roles);
+                    modifyRoles(member, Collections.emptySet(), roles, () -> {});
                 }, error -> {});
         }
     }
@@ -469,16 +476,46 @@ public final class RoleRewardManager {
         return ids;
     }
 
-    private void modifyRoles(Member member, Set<Role> add, Set<Role> remove) {
+    /**
+     * Configuration problems (missing Manage Roles, role above the bot) are reported once and not retried; a failed
+     * request runs {@code onRequestFailure} so the next periodic check can retry.
+     */
+    private void modifyRoles(Member member, Set<Role> add, Set<Role> remove, Runnable onRequestFailure) {
+        Guild guild = member.getGuild();
+        Set<Role> addable = interactable(guild, add);
+        Set<Role> removable = interactable(guild, remove);
+        if (addable.isEmpty() && removable.isEmpty()) return;
         try {
-            DiscordUtil.modifyRolesOfMember(member, add, remove);
+            guild.modifyMemberRoles(member, addable, removable)
+                .queue(null, error -> {
+                    onRequestFailure.run();
+                    warnOnce(
+                        "modify-request:" + guild.getId(),
+                        "Could not change role rewards in " + guild.getName() + ": " + error.getMessage());
+                });
         } catch (RuntimeException e) {
             warnOnce(
-                "modify:" + member.getGuild()
-                    .getId(),
-                "Could not change role rewards in " + member.getGuild()
-                    .getName() + " (does the bot have Manage Roles?): " + e.getMessage());
+                "modify:" + guild.getId(),
+                "Could not change role rewards in " + guild.getName()
+                    + " (does the bot have Manage Roles?): "
+                    + e.getMessage());
         }
+    }
+
+    private Set<Role> interactable(Guild guild, Set<Role> roles) {
+        Set<Role> result = new LinkedHashSet<>();
+        for (Role role : roles) {
+            if (role.isManaged() || role.isPublicRole()) continue;
+            if (guild.getSelfMember()
+                .canInteract(role)) {
+                result.add(role);
+            } else {
+                warnOnce(
+                    "hierarchy:" + role.getId(),
+                    "Cannot give or take role reward " + role.getName() + ": the bot's highest role is not above it");
+            }
+        }
+        return result;
     }
 
     private static Set<String> roleIds(Member member) {
