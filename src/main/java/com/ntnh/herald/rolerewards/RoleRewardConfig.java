@@ -10,13 +10,18 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 
+import org.yaml.snakeyaml.DumperOptions;
+import org.yaml.snakeyaml.LoaderOptions;
 import org.yaml.snakeyaml.Yaml;
 import org.yaml.snakeyaml.constructor.SafeConstructor;
+import org.yaml.snakeyaml.representer.Representer;
 
 /** Parsed contents of {@code role-rewards.yml}. Problems are collected as warnings instead of thrown. */
 public final class RoleRewardConfig {
 
     public static final int DEFAULT_CHECK_INTERVAL_SECONDS = 60;
+    /** Keeps the interval in ticks (seconds * 20) within an int. */
+    static final int MAX_CHECK_INTERVAL_SECONDS = Integer.MAX_VALUE / 20;
 
     private final boolean enabled;
     private final int checkIntervalSeconds;
@@ -99,7 +104,11 @@ public final class RoleRewardConfig {
         List<String> warnings = new ArrayList<>();
         Object root;
         try {
-            root = new Yaml(new SafeConstructor()).load(yaml);
+            // A repeated key would otherwise silently replace the earlier value. SnakeYAML 1.25 only honors this
+            // through LoaderOptions; setting it on the constructor is overwritten by Yaml.
+            LoaderOptions options = new LoaderOptions();
+            options.setAllowDuplicateKeys(false);
+            root = new Yaml(new SafeConstructor(), new Representer(), new DumperOptions(), options).load(yaml);
         } catch (RuntimeException e) {
             warnings.add("Could not parse role-rewards.yml; role rewards are disabled: " + e.getMessage());
             return new RoleRewardConfig(false, DEFAULT_CHECK_INTERVAL_SECONDS, Collections.emptyList(), warnings);
@@ -113,8 +122,11 @@ public final class RoleRewardConfig {
         Section top = new Section("role-rewards.yml", (Map<?, ?>) root, warnings);
         boolean enabled = top.getBoolean("Enabled", false);
         int interval = top.getInt("CheckIntervalSeconds", DEFAULT_CHECK_INTERVAL_SECONDS);
-        if (interval < 1) {
-            warnings.add("CheckIntervalSeconds must be at least 1; using " + DEFAULT_CHECK_INTERVAL_SECONDS);
+        if (interval < 1 || interval > MAX_CHECK_INTERVAL_SECONDS) {
+            warnings.add(
+                "CheckIntervalSeconds must be between 1 and " + MAX_CHECK_INTERVAL_SECONDS
+                    + "; using "
+                    + DEFAULT_CHECK_INTERVAL_SECONDS);
             interval = DEFAULT_CHECK_INTERVAL_SECONDS;
         }
         boolean removeWhenUnmet = top.getBoolean("RemoveWhenUnmet", false);
@@ -329,6 +341,11 @@ public final class RoleRewardConfig {
             for (Map.Entry<?, ?> entry : raw.entrySet()) {
                 String key = String.valueOf(entry.getKey());
                 String normalized = key.toLowerCase(Locale.ROOT);
+                String previous = originalKeys.get(normalized);
+                if (previous != null) {
+                    warnings
+                        .add(label + ": '" + key + "' and '" + previous + "' are the same key; using the later one");
+                }
                 values.put(normalized, entry.getValue());
                 originalKeys.put(normalized, key);
             }
